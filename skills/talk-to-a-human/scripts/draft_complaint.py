@@ -13,6 +13,7 @@ Fill the [brackets]. The draft never invents facts: everything comes from your l
 Not legal advice.
 """
 import argparse
+import datetime as dt
 import re
 import os
 import sys
@@ -45,7 +46,7 @@ def first_person(text):
 
 
 def build(company, events=None, hours=None, county=None, account=None, summary=None, want=None, name=None,
-          channel=None, sector=None):
+          channel=None, sector=None, skipped=None, today=None):
     found, _ = H.find_company(company) if company else (None, [])
     company_name = (found or {}).get("name") or company or "[company]"
     sector = sector or (found or {}).get("sector")
@@ -54,6 +55,17 @@ def build(company, events=None, hours=None, county=None, account=None, summary=N
     checks = [f for f in (res or {}).get("findings", []) if f["severity"] == "check"]
     first = (res or {}).get("first_request")
     chan = channel or (res or {}).get("channel") or "[phone / chat / app]"
+    warnings = []
+    when = H.parse_when(first).date() if first else (today or dt.date.today())
+    before_law = when < H.EFFECTIVE
+    if before_law:
+        warnings.append("This happened before January 1, 2027, when AB 1609 takes effect, so it can't be a violation "
+                        "of it. Send a complaint only about other problems (billing, a broken promise), or wait and "
+                        "use the law for contacts from 2027 on.")
+    if skipped:
+        warnings.append("%d line%s of the log couldn't be read and %s left out of the timeline: %s"
+                        % (len(skipped), "" if len(skipped) == 1 else "s", "was" if len(skipped) == 1 else "were",
+                           "; ".join(skipped[:5])))
 
     timeline = []
     if events:
@@ -93,7 +105,8 @@ def build(company, events=None, hours=None, county=None, account=None, summary=N
     if problems and problems != [summary]:
         desc.append("What happened, from my notes:")
         desc += ["- " + p for p in problems]
-    desc.append("California Business and Professions Code section 22627 (AB 1609, in effect January 1, 2027) requires "
+    desc.append("California Business and Professions Code section 22627 (AB 1609, %s January 1, 2027) requires "
+                % ("taking effect" if before_law else "in effect since") +
                 "a business with more than $500 million in annual revenue to let customers ask for a customer service "
                 "agent on every customer service channel during regular business hours, to make a good-faith effort to "
                 "connect them within 15 minutes or give a specific appointment time within one business day, and to "
@@ -135,7 +148,8 @@ def build(company, events=None, hours=None, county=None, account=None, summary=N
     steps.append("The Attorney General may forward your complaint to the company for a response. That's normal and "
                  "often how it gets fixed.")
     return {
-        "company": company_name, "sector": sector, "findings": findings, "checks": checks,
+        "company": company_name, "sector": sector, "findings": findings, "checks": checks, "warnings": warnings,
+        "matched_company": bool(found),
         "ag_form": {"url": H.AG_COMPLAINT_URL, "company": company_name, "describe_complaint": "\n".join(desc),
                     "desired_resolution": want_text, "date_of_transaction": first or "[date]"},
         "da_letter": "\n".join(letter), "steps": steps, "brackets_left": sorted(set(
@@ -146,6 +160,8 @@ def build(company, events=None, hours=None, county=None, account=None, summary=N
 
 def render(r):
     out = ["# Complaint draft: %s" % r["company"], ""]
+    for w in r["warnings"]:
+        out += ["**Warning:** " + w, ""]
     if r["findings"]:
         out.append("Based on your log, %d possible problem%s:" % (len(r["findings"]), "" if len(r["findings"]) == 1 else "s"))
         out += ["- %s (%s)" % (f["text"], f["cite"]) for f in r["findings"]]
@@ -183,11 +199,16 @@ def main(argv=None):
             H.die("no events in %s: %s" % (a.log, "; ".join(problems)))
     if not events and not a.summary:
         H.die("give a wait log or --summary describing what happened")
+    skipped = problems if a.log else []
     try:
         hours = H.parse_hours(a.hours)
     except ValueError as e:
         H.die(str(e))
-    r = build(a.company, events, hours, a.county, a.account, a.summary, a.want, a.name, a.channel, a.sector)
+    r = build(a.company, events, hours, a.county, a.account, a.summary, a.want, a.name, a.channel, a.sector, skipped)
+    if events and not r["findings"] and not r["checks"] and not a.summary:
+        H.die("the log shows no problem under AB 1609 (no wait over the limits, no bot claiming to be human, no "
+              "refused request), so there's nothing to complain about under this law. If something else went wrong, "
+              "describe it with --summary.", 1)
     H.emit(r, a.json, render(r))
     return 0
 

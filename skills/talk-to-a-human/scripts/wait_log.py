@@ -33,6 +33,7 @@ Not legal advice. Times are your local (California) time.
 import argparse
 import csv
 import datetime as dt
+import io
 import os
 import re
 import sys
@@ -64,10 +65,28 @@ def norm_event(e):
 
 # ---------------------------------------------------------------- reading and writing
 
+def read_text(path):
+    """UTF-8 (with or without BOM), UTF-16 (Excel 'Unicode text'), else Windows-1252 (Excel on Windows)."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        H.die("no file at %s" % path)
+    except IsADirectoryError:
+        H.die("%s is a folder, not a file" % path)
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
 def read_log(path):
     """Read a log CSV. Returns (events, problems). Events are sorted by time; ties keep file order."""
     events, problems = [], []
-    with open(path, newline="", encoding="utf-8-sig") as f:
+    text = read_text(path)
+    with io.StringIO(text) as f:
         sample = f.read(4096)
         f.seek(0)
         try:
@@ -145,10 +164,35 @@ def analyze(events, hours=None, now=None):
     ep = None
     hold_start = None
     total_hold = 0.0
+    contact = 1
+    totals = {}            # contact number -> hold minutes (holds from separate calls are never added together)
+    prev_t = None
+    ended_contact = False
+
+    def add_hold(start, end, kind):
+        m = minutes(start, end)
+        holds.append({"start": start, "end": end, "minutes": m, "kind": kind, "contact": contact})
+        totals[contact] = totals.get(contact, 0.0) + m
+
     for e in events:
         ev, t = e["event"], e["time"]
         if e["channel"]:
             channel = e["channel"]
+        if ev == "start":
+            if state != "idle":
+                # a new contact with no end logged for the last one: close it at its last event
+                if state == "waiting":
+                    ep["ended"] = prev_t
+                    ep["closed_by"] = "no end logged"
+                elif state == "holding" and hold_start is not None:
+                    add_hold(hold_start, prev_t, "hold (no end logged)")
+                    hold_start = None
+                notes.append("No end was logged for the contact before %s; it was closed at its last event (%s)."
+                             % (H.fmt(t), H.fmt(prev_t)))
+                state = "idle"
+        if (ev == "start" or ended_contact) and prev_t is not None and holds and holds[-1]["contact"] == contact:
+            contact += 1
+        ended_contact = False
         if ev == "request" and state in ("idle", "waiting"):
             if state == "idle":
                 ep = {"asked": t, "channel": channel, "connected": None, "appointment": None, "vague": False,
@@ -162,9 +206,15 @@ def analyze(events, hours=None, now=None):
                 ep["connected"] = t
                 ep["closed_by"] = ev
             elif state == "holding" and hold_start is not None:
-                holds.append({"start": hold_start, "end": t, "minutes": minutes(hold_start, t), "kind": "transfer/hold"})
-                total_hold += minutes(hold_start, t)
+                add_hold(hold_start, t, "transfer/hold")
                 hold_start = None
+            elif state == "idle" and ev == "callback" and ep is not None and ep.get("appointment"):
+                late = minutes(ep["appointment"], t)
+                ep["callback_at"] = t
+                if late > H.CONNECT_LIMIT_MIN:
+                    find("check", "appointment kept",
+                         "The callback came at %s, %s after the appointment time (%s)."
+                         % (H.fmt(t), H.fmt_minutes(late), H.fmt(ep["appointment"])), "22627(b)(1)(B)", t)
             state = "connected"
         elif ev in ("hold", "transfer"):
             if state == "connected":
@@ -172,8 +222,7 @@ def analyze(events, hours=None, now=None):
                 state = "holding"
         elif ev == "resume":
             if state == "holding" and hold_start is not None:
-                holds.append({"start": hold_start, "end": t, "minutes": minutes(hold_start, t), "kind": "hold"})
-                total_hold += minutes(hold_start, t)
+                add_hold(hold_start, t, "hold")
                 hold_start = None
                 state = "connected"
         elif ev == "appointment":
@@ -214,22 +263,23 @@ def analyze(events, hours=None, now=None):
                 ep["closed_by"] = ev
                 state = "idle"
             elif state == "holding" and hold_start is not None:
-                holds.append({"start": hold_start, "end": t, "minutes": minutes(hold_start, t), "kind": "hold (ended)"})
-                total_hold += minutes(hold_start, t)
+                add_hold(hold_start, t, "hold (ended)")
                 hold_start = None
                 state = "idle"
             else:
                 state = "idle"
+            ended_contact = True
         if "pharmac" in (e["note"] or "").lower():
             pharmacy = True
+        prev_t = t
 
     # anything still open at the end
     if state == "waiting":
         ep["ended"] = end_time
         ep["closed_by"] = "still waiting"
     if state == "holding" and hold_start is not None:
-        holds.append({"start": hold_start, "end": end_time, "minutes": minutes(hold_start, end_time), "kind": "hold (still on hold)"})
-        total_hold += minutes(hold_start, end_time)
+        add_hold(hold_start, end_time, "hold (still on hold)")
+    total_hold = max(totals.values()) if totals else 0.0
 
     # judge each episode
     for i, ep in enumerate(episodes, 1):
@@ -298,10 +348,12 @@ def analyze(events, hours=None, now=None):
             find("possible violation", "hold over 15 minutes",
                  "Hold from %s to %s lasted %s after you were connected (limit 15 minutes at a time)."
                  % (H.fmt(h["start"]), H.fmt(h["end"]), H.fmt_minutes(h["minutes"])), "22627(c)", h["start"])
-    if total_hold > H.TOTAL_HOLD_LIMIT_MIN:
-        find("possible violation", "total hold over 1 hour",
-             "Holds and transfer queues after connection add up to %s (limit 1 hour total)." % H.fmt_minutes(total_hold),
-             "22627(c)")
+    for c, tot in sorted(totals.items()):
+        if tot > H.TOTAL_HOLD_LIMIT_MIN:
+            first_hold = next(h["start"] for h in holds if h["contact"] == c)
+            find("possible violation", "total hold over 1 hour",
+                 "Holds and transfer queues after connection on the contact starting %s add up to %s (limit 1 hour "
+                 "total)." % (H.fmt(first_hold), H.fmt_minutes(tot)), "22627(c)", first_hold)
     if pharmacy:
         notes.append("Pharmacies under 16 CCR 1707.2 can meet the rule by returning a call within one business hour (22627(b)(2)).")
     first = episodes[0]["asked"] if episodes else None
@@ -314,7 +366,9 @@ def analyze(events, hours=None, now=None):
             if f["severity"] == "possible violation":
                 f["severity"] = "would be a possible violation from 2027"
     return {"episodes": [{k: (H.fmt(v) if isinstance(v, dt.datetime) else v) for k, v in ep.items()} for ep in episodes],
-            "holds": [{"start": H.fmt(h["start"]), "end": H.fmt(h["end"]), "minutes": round(h["minutes"], 1), "kind": h["kind"]} for h in holds],
+            "holds": [{"start": H.fmt(h["start"]), "end": H.fmt(h["end"]), "minutes": round(h["minutes"], 1), "kind": h["kind"],
+                       "contact": h["contact"]} for h in holds],
+            "hold_totals": {str(c): round(v, 1) for c, v in sorted(totals.items())},
             "total_hold_minutes": round(total_hold, 1), "findings": findings, "notes": notes,
             "first_request": H.fmt(first) if first else None, "channel": channel}
 
@@ -376,8 +430,11 @@ TRANSFER_RE = re.compile(r"\b(transfer(?:ring)?|escalat(?:e|ing)|connect you (?:
 RESUME_RE = re.compile(r"(thank(?:s| you) for (?:holding|waiting|your patience)|i'?m back|sorry for the wait)", re.I)
 WAIT_RE = re.compile(r"(wait time is|estimated wait|all (?:of )?our (?:agents|representatives) are (?:currently )?busy|"
                      r"you are (?:number )?\d+ in (?:the )?(?:line|queue)|someone will be with you)", re.I)
-END_RE = re.compile(r"(chat (?:has )?ended|has left the (?:chat|conversation)|conversation (?:has been )?closed|disconnected)", re.I)
-CLAIM_HUMAN_RE = re.compile(r"\b(i'?m|i am) (?:a )?(?:real|human|live) (?:person|human|agent)?|\bi'?m not a (?:bot|robot)\b|\bi am not a (?:bot|robot)\b", re.I)
+END_RE = re.compile(r"(\bchat (?:has |was )?(?:ended|closed)\b|has left the (?:chat|conversation)|conversation (?:has been |was )?"
+                    r"(?:closed|ended)|(?:chat|call|session|conversation) (?:was |has been )disconnected|^disconnected\b|"
+                    r"^(?:the )?(?:chat|session) (?:is )?(?:over|ended)\b)", re.I)
+CLAIM_HUMAN_RE = re.compile(r"\b(?:i'?m|i am) (?:a |an )?(?:real|live|actual|human) (?:person|human|agent|representative)\b|"
+                            r"\bi'?m not a (?:bot|robot)\b|\bi am not a (?:bot|robot)\b|\bi'?m (?:a )?human\b", re.I)
 BOT_WHO = re.compile(r"((?:\b|chat)bot\b|\bvirtual\b|\bassistant\b|\bautomated\b|\bsystem\b|^ai\b|\bai (?:agent|assistant|helper)\b)", re.I)
 ME_WHO = re.compile(r"^(you|me|customer|visitor|guest|user)$", re.I)
 
@@ -523,7 +580,11 @@ def main(argv=None):
                 base = last.date()   # a bare time continues the log's last day
         at = H.parse_when(a.at, base) if a.at else dt.datetime.now().replace(microsecond=0)
         if at and last and H.parse_time_of_day(a.at) and at < last:
-            at += dt.timedelta(days=1)   # a bare time earlier than the last event is after midnight
+            # a bare time: same day (an earlier step logged late) or the next day (just after midnight),
+            # whichever is closer to the last event
+            nxt = at + dt.timedelta(days=1)
+            if (nxt - last) < (last - at):
+                at = nxt
         if at is None:
             H.die("can't read --at %r" % a.at)
         appt = None
@@ -571,8 +632,7 @@ def main(argv=None):
         d = H.parse_date(a.date) if a.date else None
         if a.date and not d:
             H.die("can't read --date %r" % a.date)
-        with open(a.transcript, encoding="utf-8-sig", errors="replace") as f:
-            text = f.read()
+        text = read_text(a.transcript)
         if d is None and not re.search(r"\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4}|[A-Z][a-z]{2,8}\.? \d{1,2},? \d{4}", text):
             H.die("the transcript has times but no dates; give --date YYYY-MM-DD")
         events, lines = parse_transcript(text, d or dt.date.today(), a.me)

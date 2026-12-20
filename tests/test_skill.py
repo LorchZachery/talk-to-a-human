@@ -306,16 +306,18 @@ class Transcript(unittest.TestCase):
 class Words(unittest.TestCase):
     def test_every_situation(self):
         for s in ["chat", "phone", "hold", "callback", "bot", "refused", "email"]:
-            r = what_to_say.lines_for(s, "Netflix", 20, "2027-01-08 16:04", 30)
-            self.assertTrue(r["say"])
-            self.assertFalse(any("Netflix" in x for x in []))
+            r = what_to_say.lines_for(s, "Netflix", 20, "2027-01-08 16:04", 30, today=dt.date(2027, 2, 1))
+            self.assertTrue(r["say"] and r["tips"])
+            self.assertTrue(r["in_effect"])
+            if s in ("chat", "hold"):
+                self.assertTrue(any("Netflix" in x for x in r["say"]), s)
 
     def test_callback_deadline(self):
         r = what_to_say.lines_for("callback", asked="2027-01-08 16:04")
         self.assertIn("end of Monday, 2027-01-11", r["say"][1])
 
     def test_chat_cites_law(self):
-        r = what_to_say.lines_for("chat", "Comcast")
+        r = what_to_say.lines_for("chat", "Comcast", today=dt.date(2027, 2, 1))
         self.assertIn("section 22627", r["say"][2])
         self.assertIn("Comcast", r["say"][2])
 
@@ -423,7 +425,7 @@ class Regressions(unittest.TestCase):
             self.assertEqual(events[1]["time"], T("2027-01-05 17:20"))
 
     def test_address_names(self):
-        for v in ["Colorado", "CO", "denver"]:
+        for v in ["Colorado", "CO", "Denver, CO"]:
             self.assertEqual(check_company.check("Amazon", address=v, paid="yes", date=dt.date(2027, 2, 1))["verdict"], "likely not covered")
         self.assertEqual(check_company.tri_address("California"), "yes")
 
@@ -442,6 +444,154 @@ class Regressions(unittest.TestCase):
     def test_late_night_note(self):
         r = wait_log.analyze([ev("2027-01-05 23:00", "request", "phone"), ev("2027-01-05 23:40", "end", "phone")])
         self.assertTrue(any("late in the day" in n for n in r["notes"]))
+
+
+class PonytailRound1(unittest.TestCase):
+    """Ponytail review findings (2026-12-20), each reproduced first."""
+
+    def test_no_prefix_match_delta_dental(self):
+        self.assertEqual(H.find_company("Delta Dental"), (None, []))
+        r = draft_complaint.build("Delta Dental", summary="x")
+        self.assertEqual(r["company"], "Delta Dental")
+        self.assertEqual(H.find_company("Comcast customer service")[0]["name"], "Comcast")
+        self.assertEqual(H.find_company("Netflix, Inc.")[0]["name"], "Netflix")
+
+    def test_at_earlier_step_same_day(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "l.csv")
+            run(wait_log, ["add", "connected", "--log", p, "--at", "2027-01-05 10:00"])
+            run(wait_log, ["add", "request", "--log", p, "--at", "09:40"])
+            events, _ = wait_log.read_log(p)
+            self.assertEqual(events[0]["time"], T("2027-01-05 09:40"))
+
+    def test_missing_end_between_contacts(self):
+        evs = [ev("2027-01-05 09:00", "start"), ev("2027-01-05 09:01", "request"), ev("2027-01-05 09:05", "connected"),
+               ev("2027-01-06 14:00", "start"), ev("2027-01-06 14:00", "request"), ev("2027-01-06 15:00", "connected")]
+        r = wait_log.analyze(evs)
+        self.assertEqual([e["wait_minutes"] for e in r["episodes"]], [4.0, 60.0])
+        self.assertEqual(len([f for f in r["findings"] if f["rule"] == "reach a person in 15 minutes"]), 1)
+        evs = [ev("2027-01-05 09:00", "start"), ev("2027-01-05 09:01", "request"),
+               ev("2027-01-06 09:00", "start"), ev("2027-01-06 09:00", "request"), ev("2027-01-06 09:04", "connected")]
+        r = wait_log.analyze(evs)
+        self.assertEqual(r["episodes"][1]["wait_minutes"], 4.0)
+        self.assertEqual(r["episodes"][0]["closed_by"], "no end logged")
+        self.assertTrue(any("No end was logged" in n for n in r["notes"]))
+
+    def test_holds_per_call(self):
+        def call(day):
+            return [ev(day + " 09:00", "start"), ev(day + " 09:01", "request"), ev(day + " 09:05", "connected"),
+                    ev(day + " 09:06", "hold"), ev(day + " 09:20", "resume"), ev(day + " 09:21", "hold"),
+                    ev(day + " 09:35", "resume"), ev(day + " 09:40", "end")]
+        r = wait_log.analyze(call("2027-01-05") + call("2027-01-06") + call("2027-01-07"))
+        self.assertNotIn("total hold over 1 hour", [f["rule"] for f in r["findings"]])
+        self.assertEqual(r["hold_totals"], {"1": 28.0, "2": 28.0, "3": 28.0})
+        # same without start events: end still separates calls
+        r = wait_log.analyze([e for e in call("2027-01-05") + call("2027-01-06") if e["event"] != "start"])
+        self.assertNotIn("total hold over 1 hour", [f["rule"] for f in r["findings"]])
+
+    def test_hours_to_midnight(self):
+        h = H.parse_hours("Mon-Fri 8am-12am")
+        self.assertTrue(H.in_hours(T("2027-01-05 21:00"), h))
+        self.assertFalse(H.in_hours(T("2027-01-05 07:00"), h))
+        r = wait_log.analyze([ev("2027-01-05 16:00", "request", "phone"), ev("2027-01-05 16:40", "end", "phone")], h)
+        self.assertEqual(len(r["findings"]), 1)
+        h = H.parse_hours("Mon-Sun 18:00-02:00")
+        self.assertTrue(H.in_hours(T("2027-01-06 01:00"), h))
+        self.assertFalse(H.in_hours(T("2027-01-06 03:00"), h))
+
+    def test_before_law_warnings(self):
+        r = what_to_say.lines_for("chat", "Comcast", today=dt.date(2026, 12, 20))
+        self.assertFalse(r["in_effect"])
+        self.assertIn("in effect January 1, 2027", r["say"][2])
+        self.assertIn("takes effect January 1, 2027", r["tips"][0])
+        r = draft_complaint.build("Comcast", [ev("2026-12-20 09:00", "request"), ev("2026-12-20 09:40", "connected")])
+        self.assertTrue(r["warnings"] and "before January 1, 2027" in r["warnings"][0])
+        self.assertIn("taking effect January 1, 2027", r["ag_form"]["describe_complaint"])
+        r = draft_complaint.build("Comcast", [ev("2027-01-20 09:00", "request"), ev("2027-01-20 09:40", "connected")])
+        self.assertEqual(r["warnings"], [])
+
+    def test_minutes_wording(self):
+        r = what_to_say.lines_for("hold", minutes=22, today=dt.date(2027, 2, 1))
+        self.assertIn("on hold for 22 min.", r["say"][0])
+        self.assertNotIn("min minutes", r["say"][0])
+
+    def test_california_cities(self):
+        for v in ["Los Angeles", "San Jose, CA", "123 Main St, Fresno, CA 93721", "Oakland, California"]:
+            self.assertEqual(check_company.tri_address(v), "yes", v)
+        self.assertEqual(check_company.tri_address("Springfield"), "unknown")
+        self.assertEqual(check_company.check("Netflix", address="Denver", paid="yes", date=dt.date(2027, 2, 1))["verdict"], "possibly covered")
+
+    def test_disconnected_phrase_not_end(self):
+        text = ("[9:00 AM] You: agent\n[9:05 AM] Maria: Hi, my name is Maria. In case we get disconnected, your case is 123.\n"
+                "[9:06 AM] Maria: Please hold while I check.\n[9:30 AM] Maria: Thanks for waiting.\n")
+        events, _ = wait_log.parse_transcript(text, dt.date(2027, 1, 5))
+        self.assertEqual([e["event"] for e in events], ["start", "request", "connected", "hold", "resume"])
+        events, _ = wait_log.parse_transcript("[9:00 AM] You: agent\n[9:01 AM] System: The chat has ended.\n", dt.date(2027, 1, 5))
+        self.assertEqual(events[-1]["event"], "end")
+
+    def test_live_chat_assistant_is_not_a_claim(self):
+        text = "[9:00 AM] Support Assistant: Hi! I'm a live chat assistant here to help.\n"
+        events, _ = wait_log.parse_transcript(text, dt.date(2027, 1, 5))
+        self.assertNotIn("bot_claimed_human", [e["event"] for e in events])
+        text = "[9:00 AM] Support Assistant: Yes, I'm a real person.\n"
+        events, _ = wait_log.parse_transcript(text, dt.date(2027, 1, 5))
+        self.assertIn("bot_claimed_human", [e["event"] for e in events])
+
+    def test_complaint_reports_skipped_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "l.csv")
+            with open(p, "w") as f:
+                f.write("time,event\n2027-01-05 09:00,request\nsoon,hold\n2027-01-05 09:40,connected\n")
+            code, out = run(draft_complaint, [p, "--company", "Netflix"])
+            self.assertEqual(code, 0)
+            self.assertIn("1 line of the log couldn't be read", out)
+
+    def test_no_problem_no_letter(self):
+        code, out = run(draft_complaint, [os.path.join(FX, "chat-ok-log.csv"), "--company", "Netflix"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Attorney General form", out)
+        code, out = run(draft_complaint, [os.path.join(FX, "chat-ok-log.csv"), "--company", "Netflix", "--summary", "Refund never arrived"])
+        self.assertEqual(code, 0)
+
+    def test_windows_csv_and_bad_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "w.csv")
+            with open(p, "wb") as f:
+                f.write("time,event,note\r\n2027-01-05 09:00,request,caf\xe9 \u2013 billing\r\n2027-01-05 09:40,connected,\r\n".encode("cp1252"))
+            events, problems = wait_log.read_log(p)
+            self.assertEqual(len(events), 2)
+            self.assertIn("caf\xe9", events[0]["note"])
+            p16 = os.path.join(d, "u.csv")
+            with open(p16, "w", encoding="utf-16") as f:
+                f.write("time\tevent\n2027-01-05 09:00\trequest\n")
+            self.assertEqual(len(wait_log.read_log(p16)[0]), 1)
+            code, _ = run(wait_log, ["report", os.path.join(d, "nope.csv")])
+            self.assertEqual(code, 2)
+            code, _ = run(draft_complaint, [os.path.join(d, "nope.csv"), "--company", "Netflix"])
+            self.assertEqual(code, 2)
+            code, _ = run(wait_log, ["from-transcript", d, "--date", "2027-01-05"])
+            self.assertEqual(code, 2)
+
+    def test_late_callback(self):
+        r = wait_log.analyze([ev("2027-01-05 09:00", "request", "phone"),
+                              ev("2027-01-05 09:05", "appointment", "phone", appt="2027-01-06 10:00"),
+                              ev("2027-01-06 13:30", "callback", "phone")])
+        self.assertTrue(any(f["rule"] == "appointment kept" and "3 h 30 min" in f["text"] for f in r["findings"]))
+        r = wait_log.analyze([ev("2027-01-05 09:00", "request", "phone"),
+                              ev("2027-01-05 09:05", "appointment", "phone", appt="2027-01-06 10:00"),
+                              ev("2027-01-06 10:05", "callback", "phone")])
+        self.assertEqual(r["findings"], [])
+
+    def test_public_bodies(self):
+        r = check_company.check("UCLA Health", address="ca", paid="yes", date=dt.date(2027, 2, 1))
+        self.assertEqual(r["verdict"], "likely not covered")
+
+    def test_company_notes_not_repeated(self):
+        import companies
+        with open(companies.__file__) as fh:
+            self.assertLess(len(fh.read().splitlines()), 220)
+        r = check_company.check("Delta", address="ca", paid="yes", date=dt.date(2027, 2, 1))
+        self.assertEqual(sum("Airline Deregulation Act" in n for n in r["notes"]), 1)
 
 
 class Packaging(unittest.TestCase):

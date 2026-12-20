@@ -17,6 +17,7 @@ Examples:
 Not legal advice. The skill can't place calls; it tells you what to say and when.
 """
 import argparse
+import datetime as dt
 import os
 import sys
 
@@ -27,7 +28,7 @@ SITUATIONS = ["chat", "phone", "hold", "callback", "bot", "refused", "email"]
 CITE = "California Business and Professions Code section 22627"
 
 
-def lines_for(situation, company=None, minutes=None, asked=None, total=None):
+def lines_for(situation, company=None, minutes=None, asked=None, total=None, today=None):
     co = company or "your company"
     s = situation
     say, tips = [], []
@@ -62,7 +63,7 @@ def lines_for(situation, company=None, minutes=None, asked=None, total=None):
             "California needs everyone's consent to record a call (Penal Code 632). Take notes instead, or ask the agent first.",
         ]
     elif s == "hold":
-        mins = "%s minutes" % (H.fmt_minutes(minutes) if minutes else "[how long]")
+        mins = H.fmt_minutes(minutes) if minutes else "[how long]"
         say = [
             ("I've been on hold for %s. Under %s, %s should make a good-faith effort not to keep me on hold more than "
              "15 minutes at a time after I'm connected, or more than an hour in total. Can you help me now, or set a "
@@ -117,7 +118,14 @@ def lines_for(situation, company=None, minutes=None, asked=None, total=None):
         ]
     else:
         H.die("unknown situation %r" % s)
-    return {"situation": s, "company": company, "say": say, "tips": tips, "law": H.LAW, "checked": H.CHECKED}
+    today = today or dt.date.today()
+    if today < H.EFFECTIVE:
+        say = [x.replace(CITE, CITE + " (in effect January 1, 2027)").replace("Under ", "Starting January 1, 2027, under ", 1)
+               if CITE in x else x for x in say]
+        tips.insert(0, "The law takes effect January 1, 2027. Until then the company doesn't have to follow it, so "
+                       "don't say it's breaking the law; asking for a person still often works.")
+    return {"situation": s, "company": company, "say": say, "tips": tips, "law": H.LAW, "checked": H.CHECKED,
+            "in_effect": today >= H.EFFECTIVE}
 
 
 def render(r):
@@ -137,12 +145,18 @@ def main(argv=None):
     ap.add_argument("--minutes", type=float, help="for 'hold': minutes on hold so far")
     ap.add_argument("--total", type=float, help="for 'hold': total minutes on hold since you were connected")
     ap.add_argument("--asked", help="for 'callback': when you first asked for a person (YYYY-MM-DD HH:MM)")
+    ap.add_argument("--date", help="today's date, YYYY-MM-DD (default today); before 2027-01-01 the wording says the law is coming")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     situation = a.situation or a.situation_flag
     if not situation:
         H.die("give a situation: " + ", ".join(SITUATIONS))
-    r = lines_for(situation, a.company, a.minutes, a.asked, a.total)
+    today = None
+    if a.date:
+        today = H.parse_date(a.date)
+        if not today:
+            H.die("can't read --date %r" % a.date)
+    r = lines_for(situation, a.company, a.minutes, a.asked, a.total, today)
     H.emit(r, a.json, render(r))
     return 0
 

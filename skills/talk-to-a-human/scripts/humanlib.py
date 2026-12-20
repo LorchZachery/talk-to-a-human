@@ -227,15 +227,22 @@ def parse_hours(spec):
 
 
 def in_hours(ts, hours):
-    """True / False if hours are known, None if not. Holidays are outside regular business hours (22625(i))."""
+    """True / False if hours are known, None if not. Holidays are outside regular business hours (22625(i)).
+    An end at or before the start ('8am-12am', '18:00-02:00') runs past midnight."""
     if holiday_name(ts.date()):
         return False
     if hours is None:
         return None
+    t = ts.time()
     span = hours.get(ts.weekday())
-    if not span:
-        return False
-    return span[0] <= ts.time() <= span[1]
+    if span and span[0] < span[1] and span[0] <= t <= span[1]:
+        return True
+    if span and span[1] <= span[0] and t >= span[0]:
+        return True
+    prev = hours.get((ts.weekday() - 1) % 7)   # yesterday's overnight span
+    if prev and prev[1] <= prev[0] and t <= prev[1] and prev[1] != dt.time(0, 0):
+        return True
+    return False
 
 
 # ---------------------------------------------------------------- companies
@@ -249,22 +256,24 @@ def _key(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower().replace("&", "and"))
 
 
+_GENERIC = re.compile(r"\b(inc|incorporated|corp|corporation|co|company|llc|ltd|plc|the|us|usa|customer|service|"
+                      r"services|support|care|billing|account|app|online|help|team)\b\.?", re.I)
+
+
 def find_company(name):
-    """Exact (normalized) match on name or alias first, then a unique containment match."""
+    """Exact (normalized) match on the name or an alias, after dropping words like Inc, customer service or billing.
+    Never guesses: anything else returns (None, candidates), where candidates contain the query. A longer name that
+    merely starts with a known one (Delta Dental vs Delta) is not a match."""
     k = _key(name)
     if not k:
         return None, []
+    k2 = _key(_GENERIC.sub(" ", name or "")) or k
     comps = load_companies()
     for c in comps:
-        if k == _key(c["name"]) or any(k == _key(a) for a in c.get("aliases", [])):
-            return c, []
-    hits = []
-    for c in comps:
         keys = [_key(c["name"])] + [_key(a) for a in c.get("aliases", [])]
-        if any(len(k) >= 4 and (k in x or (len(x) >= 4 and x in k)) for x in keys):
-            hits.append(c)
-    if len(hits) == 1:
-        return hits[0], []
+        if k in keys or k2 in keys:
+            return c, []
+    hits = [c for c in comps if len(k2) >= 4 and any(k2 in x for x in [_key(c["name"])] + [_key(a) for a in c.get("aliases", [])])]
     return None, hits
 
 
