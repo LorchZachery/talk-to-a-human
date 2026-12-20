@@ -15,6 +15,7 @@ Not legal advice.
 import argparse
 import datetime as dt
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -32,14 +33,42 @@ def tri(v):
     return TRI.get((v or "").strip().lower() if isinstance(v, str) else v, "unknown")
 
 
+STATES = {"al": "alabama", "ak": "alaska", "az": "arizona", "ar": "arkansas", "co": "colorado", "ct": "connecticut",
+          "de": "delaware", "dc": "district of columbia", "fl": "florida", "ga": "georgia", "hi": "hawaii", "id": "idaho",
+          "il": "illinois", "in": "indiana", "ia": "iowa", "ks": "kansas", "ky": "kentucky", "la": "louisiana",
+          "me": "maine", "md": "maryland", "ma": "massachusetts", "mi": "michigan", "mn": "minnesota",
+          "ms": "mississippi", "mo": "missouri", "mt": "montana", "ne": "nebraska", "nv": "nevada",
+          "nh": "new hampshire", "nj": "new jersey", "nm": "new mexico", "ny": "new york", "nc": "north carolina",
+          "nd": "north dakota", "oh": "ohio", "ok": "oklahoma", "or": "oregon", "pa": "pennsylvania",
+          "ri": "rhode island", "sc": "south carolina", "sd": "south dakota", "tn": "tennessee", "tx": "texas",
+          "ut": "utah", "vt": "vermont", "va": "virginia", "wa": "washington", "wv": "west virginia",
+          "wi": "wisconsin", "wy": "wyoming", "pr": "puerto rico"}
+CA_CITIES = {"los angeles", "san diego", "san jose", "san francisco", "fresno", "sacramento", "long beach", "oakland",
+             "bakersfield", "anaheim", "santa ana", "riverside", "stockton", "irvine", "chula vista", "fremont",
+             "san bernardino", "modesto", "fontana", "oxnard", "moreno valley", "huntington beach", "glendale",
+             "santa clarita", "garden grove", "oceanside", "rancho cucamonga", "ontario", "santa rosa", "elk grove",
+             "corona", "lancaster", "palmdale", "salinas", "pomona", "hayward", "escondido", "sunnyvale", "torrance",
+             "pasadena", "orange", "fullerton", "roseville", "visalia", "concord", "thousand oaks", "simi valley",
+             "santa clara", "vallejo", "victorville", "berkeley", "palo alto", "santa barbara", "santa monica",
+             "burbank", "san mateo", "redding", "chico", "davis", "san luis obispo", "santa cruz", "eureka"}
+
+
 def tri_address(v):
-    """ca / california / yes -> yes; unknown -> unknown; any other place (Colorado, CO, Denver, other) -> no."""
-    t = (v or "").strip().lower()
-    if t in ("", "?", "unknown", "not sure"):
+    """Is the account address in California? yes for CA, California, a ', CA' address or a large California city;
+    no for 'other', 'no' or another state's name or code; unknown for anything else (a bare city elsewhere)."""
+    t = re.sub(r"\s+", " ", (v or "").strip().lower().replace(".", ""))
+    if t in ("", "?", "unknown", "not sure", "dont know", "don't know"):
         return "unknown"
-    if t in ("ca", "california", "yes", "y", "true") or "california" in t:
+    if t in ("ca", "california", "yes", "y", "true") or "california" in t or re.search(r"(,|\s)ca(\s+\d{5}(-\d{4})?)?$", t):
         return "yes"
-    return "no"
+    if t in CA_CITIES or t.split(",")[0].strip() in CA_CITIES:
+        return "yes"
+    if t in ("no", "n", "false", "other", "outside california", "not california"):
+        return "no"
+    last = re.split(r"[,\s]+", re.sub(r"\s+\d{5}(-\d{4})?$", "", t))[-1]
+    if t in STATES or t in STATES.values() or last in STATES or any(t.endswith(s) for s in STATES.values()):
+        return "no"
+    return "unknown"
 
 
 def check(company=None, revenue=None, address=None, paid=None, sector=None, channel=None, date=None,
@@ -89,7 +118,7 @@ def check(company=None, revenue=None, address=None, paid=None, sector=None, chan
         blockers.append("address")
     elif ad == "unknown":
         unknowns.append("Is the address on your account in California? The law goes by the account address, "
-                        "not where you are when you call.")
+                        "not where you are when you call. (Pass --address ca, or the state.)")
     row("Account address in California", ad,
         {"yes": "ok", "no": "Not a 'customer' under the law: not covered.", "unknown": "Need to check."}[ad], "22625(b)")
 
@@ -142,13 +171,13 @@ def check(company=None, revenue=None, address=None, paid=None, sector=None, chan
             unknowns.append("Is the call to the hospital about care, appointments, billing or insurance (exempt), or "
                             "about something else?")
             row("Exemption", "hospital", "Exempt for health care communications.", "22628(g)(3)")
-    elif sector == "pharmacy":
+    elif sector == "pharmacy" and not found:
         cautions.append("A pharmacy under Board of Pharmacy rule 16 CCR 1707.2 can meet the rule by calling you back "
                         "within one business hour instead of connecting you in 15 minutes.")
-    elif sector in ("airline",):
+    elif sector == "airline" and not found:
         cautions.append("Federal law (Airline Deregulation Act) can preempt state rules about airline service, so "
                         "this law may not reach airlines. File with the U.S. DOT as well.")
-    elif sector == "financial":
+    elif sector == "financial" and not found:
         cautions.append("National banks can argue federal law limits state rules. The CFPB takes complaints too "
                         "(and the OCC, helpwithmybank.gov, for national banks).")
 
