@@ -1,0 +1,7 @@
+time,event,channel,note,appointment
+2027-02-03 10:00,start,chat,app chat about a refund,
+2027-02-03 10:01,request,chat,typed agent,
+2027-02-03 10:09,connected,chat,Jordan joined,
+2027-02-03 10:12,hold,chat,checking with billing,
+2027-02-03 10:20,resume,chat,,
+2027-02-03 10:25,end,chat,refund issued,

@@ -1,0 +1,28 @@
+{
+  "name": "talk-to-a-human",
+  "version": "1.0.0",
+  "description": "Get a real person in customer service with California's AB 1609 right to a human agent (from Jan 1 2027): check if a company is covered, the exact words for chatbots and phone menus, a wait log checked against the 15-minute and one-business-day callback rules and hold limits, a chat transcript reader, and a complaint draft for the California Attorney General. Not legal advice.",
+  "author": {
+    "name": "Lorch Labs LLC",
+    "url": "https://lorchlabs.com"
+  },
+  "homepage": "https://github.com/LorchZachery/talk-to-a-human",
+  "repository": "https://github.com/LorchZachery/talk-to-a-human",
+  "license": "MIT",
+  "keywords": [
+    "talk to a human",
+    "talk to a real person",
+    "speak to a representative",
+    "customer service",
+    "chatbot",
+    "ab 1609",
+    "california ab 1609",
+    "california customer service law",
+    "chatbot law",
+    "hold time",
+    "complaint against a company",
+    "attorney general complaint",
+    "consumer rights",
+    "california"
+  ]
+}

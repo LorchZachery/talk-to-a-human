@@ -1,0 +1,18 @@
+{
+  "name": "talk-to-a-human",
+  "owner": {
+    "name": "Lorch Labs LLC",
+    "url": "https://lorchlabs.com"
+  },
+  "metadata": {
+    "description": "Talk to a human: California AB 1609 right to a customer service agent, the words to use, a wait log and a complaint draft."
+  },
+  "plugins": [
+    {
+      "name": "talk-to-a-human",
+      "source": "./",
+      "version": "1.0.0",
+      "description": "Check if California's AB 1609 covers a company, get the exact words to reach a person, log the wait against the 15-minute rule and draft a complaint to the Attorney General. Not legal advice."
+    }
+  ]
+}

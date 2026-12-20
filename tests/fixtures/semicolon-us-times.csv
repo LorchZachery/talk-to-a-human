@@ -1,0 +1,5 @@
+Time;Event;Channel;Note
+1/14/2027 2:05 PM;start;chat;
+1/14/2027 2:06 PM;asked;chat;"typed ""human"""
+2:30 PM;dropped;chat;chat closed itself
+2:31 PM;bot_said_human;chat;"bot said ""I'm a real person"""

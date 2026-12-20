@@ -1,0 +1,18 @@
+Chat transcript - January 5, 2027
+[9:12 AM] Virtual Assistant: Hi! I'm your Xfinity Assistant. How can I help today?
+[9:12 AM] You: my internet keeps dropping every evening and i was charged a $45 late fee
+[9:13 AM] Virtual Assistant: I can help with that! Here are some articles about troubleshooting your connection.
+[9:14 AM] You: I want to talk to a real person please
+[9:14 AM] Virtual Assistant: I understand. Before I connect you, can you tell me more about your issue?
+[9:15 AM] You: agent
+[9:15 AM] Virtual Assistant: All of our agents are currently busy. Estimated wait time is 5 minutes.
+[9:28 AM] Virtual Assistant: Thanks for your patience, you are 3 in line.
+[9:41 AM] Maria: Hi, my name is Maria. I see you're having trouble with your connection and a late fee?
+[9:42 AM] You: yes, every night around 8pm. also the late fee is wrong, i paid on time
+[9:44 AM] Maria: Let me check your account. Please hold while I look into this.
+[10:03 AM] Maria: Thank you for waiting. I've removed the late fee. For the connection I'm transferring you to tech support.
+[10:04 AM] Maria: Transferring you now.
+[10:31 AM] Devon: Hi, this is Devon from tech support. Let's run a line test.
+[10:40 AM] Devon: I've scheduled a technician for Thursday.
+[10:41 AM] You: thanks
+Chat has ended.

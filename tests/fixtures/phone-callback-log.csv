@@ -1,0 +1,7 @@
+time,event,channel,note,appointment
+2027-01-08 16:02,start,phone,called billing line 1-800 number,
+2027-01-08 16:04,request,phone,"said ""representative"" three times",
+2027-01-08 16:11,request,phone,pressed 0,
+2027-01-08 16:19,appointment,phone,ref #A77120,2027-01-12 10:00
+2027-01-08 16:20,end,phone,,
+2027-01-12 12:30,missed,phone,no call by 12:30,
