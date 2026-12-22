@@ -61,13 +61,15 @@ def tri_address(v):
         return "unknown"
     if t in ("ca", "california", "yes", "y", "true") or "california" in t or re.search(r"(,|\s)ca(\s+\d{5}(-\d{4})?)?$", t):
         return "yes"
-    if t in CA_CITIES or t.split(",")[0].strip() in CA_CITIES:
-        return "yes"
     if t in ("no", "n", "false", "other", "outside california", "not california"):
         return "no"
+    # another state wins over a California city name ("Glendale, AZ", "Ontario, OR")
     last = re.split(r"[,\s]+", re.sub(r"\s+\d{5}(-\d{4})?$", "", t))[-1]
-    if t in STATES or t in STATES.values() or last in STATES or any(t.endswith(s) for s in STATES.values()):
+    if t in STATES or t in STATES.values() or ("," in t or " " in t) and last in STATES \
+            or any(t.endswith(s) for s in STATES.values()):
         return "no"
+    if t in CA_CITIES or t.split(",")[0].strip() in CA_CITIES:
+        return "yes"
     return "unknown"
 
 
@@ -281,4 +283,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):  # Windows pipes default to cp1252, which can't print emoji
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

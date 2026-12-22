@@ -93,6 +93,11 @@ def read_log(path):
             dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
         except csv.Error:
             dialect = csv.excel
+        head = sample.splitlines()[0] if sample else ""
+        if getattr(dialect, "delimiter", ",") not in head:
+            # the sniffer guesses wrong on short logs with ragged rows: go by the header line
+            best = max(",;\t", key=head.count)
+            dialect = type("D", (csv.excel,), {"delimiter": best if head.count(best) else ","})
         reader = csv.DictReader(f, dialect=dialect)
         if not reader.fieldnames:
             return [], ["the log is empty"]
@@ -103,7 +108,7 @@ def read_log(path):
         ecol = cols.get("event") or cols.get("what") or cols.get("type")
         if not tcol or not ecol:
             return [], ["need 'time' and 'event' columns; found: %s" % ", ".join(reader.fieldnames)]
-        last_date = None
+        last_date = last_time = None
         for i, r in enumerate(reader, start=2):
             raw_t, raw_e = (r.get(tcol) or "").strip(), (r.get(ecol) or "").strip()
             if dcol and (r.get(dcol) or "").strip() and raw_t:
@@ -111,6 +116,9 @@ def read_log(path):
             if not raw_t and not raw_e:
                 continue
             t = H.parse_when(raw_t, last_date)
+            if t is not None and last_time is not None and t < last_time and H.parse_time_of_day(raw_t):
+                # a bare time earlier than the last one: the wait went past midnight
+                t += dt.timedelta(days=1)
             ev = norm_event(raw_e)
             if t is None:
                 problems.append("line %d: can't read time %r" % (i, raw_t))
@@ -118,7 +126,7 @@ def read_log(path):
             if ev is None:
                 problems.append("line %d: unknown event %r (use one of: %s)" % (i, raw_e, ", ".join(EVENTS)))
                 continue
-            last_date = t.date()
+            last_date, last_time = t.date(), t
             appt = None
             if r.get(cols.get("appointment", ""), None):
                 appt = H.parse_when(r[cols["appointment"]], t.date())
@@ -132,8 +140,17 @@ def read_log(path):
 
 def append_event(path, event, at=None, channel="", note="", appointment=None):
     new = not os.path.exists(path) or os.path.getsize(path) == 0
+    delim, lead = ",", ""
+    if not new:
+        text = read_text(path)
+        first = text.splitlines()[0] if text.strip() else ""
+        if first.count(";") > first.count(","):
+            delim = ";"  # keep a log saved by Excel in a semicolon locale readable
+        if not text.endswith(("\n", "\r")):
+            lead = "\r\n" if "\r\n" in text else "\n"  # no final line break: don't glue rows together
     with open(path, "a", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
+        f.write(lead)
+        w = csv.writer(f, delimiter=delim)
         if new:
             w.writerow(FIELDS)
         w.writerow([H.fmt(at) if at.second == 0 else at.strftime("%Y-%m-%d %H:%M:%S"), event, channel or "", note or "",
@@ -233,6 +250,8 @@ def analyze(events, hours=None, now=None):
                     ep["vague"] = True
             if state == "waiting":
                 ep["closed_by"] = "appointment"
+                if e["appointment"] is None:
+                    ep["ended"] = t  # no time given: the wait for a person ended here, not at the last event
                 state = "idle"
         elif ev == "vague_callback":
             if ep is not None:
@@ -639,6 +658,8 @@ def main(argv=None):
         if not lines:
             H.die("found no timestamped lines; the transcript needs a time on each message (e.g. '[10:02 AM] Agent: ...')")
         if a.out:
+            if os.path.exists(a.out) and os.path.getsize(a.out):
+                H.die("%s already exists; give another --out so your log isn't overwritten" % a.out)
             write_log(a.out, events)
         try:
             hours = H.parse_hours(a.hours)
@@ -662,4 +683,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):  # Windows pipes default to cp1252, which can't print emoji
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())
