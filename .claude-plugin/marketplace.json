@@ -11,7 +11,7 @@
     {
       "name": "talk-to-a-human",
       "source": "./",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Check if California's AB 1609 covers a company, get the exact words to reach a person, log the wait against the 15-minute rule and draft a complaint to the Attorney General. Not legal advice."
     }
   ]

@@ -615,5 +615,57 @@ class Packaging(unittest.TestCase):
         self.assertEqual(last, "<sub>Made by Lorch Labs LLC · [lorchlabs.com](https://lorchlabs.com) · [admin@lorchlabs.com](mailto:admin@lorchlabs.com)</sub>")
 
 
+class KitReview(unittest.TestCase):
+    """Kit ponytail review and audit, 2026-12-21."""
+
+    def test_14_add_keeps_semicolons_and_line_breaks(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "log.csv")
+            with open(log, "w", newline="") as f:
+                f.write("time;event;channel\n2027-01-05 09:00;request;chat")
+            run(wait_log, ["add", "connected", "--log", log, "--at", "2027-01-05 09:10"])
+            with open(log) as f:
+                lines = f.read().splitlines()
+            self.assertEqual(len(lines), 3)
+            self.assertTrue(lines[2].startswith("2027-01-05 09:10;connected"))
+            events, problems = wait_log.read_log(log)
+            self.assertEqual(problems, [])
+            self.assertEqual([e["event"] for e in events], ["request", "connected"])
+
+    def test_15_from_transcript_does_not_overwrite(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "log.csv")
+            with open(out, "w") as f:
+                f.write("keep me\n")
+            code, _ = run(wait_log, ["from-transcript", os.path.join(FX, "chat-cable-transcript.txt"),
+                                     "--date", "2027-01-05", "--out", out])
+            self.assertNotEqual(code, 0)
+            with open(out) as f:
+                self.assertEqual(f.read(), "keep me\n")
+
+    def test_16_appointment_without_time_ends_wait(self):
+        res = wait_log.analyze([ev("2027-01-05 09:00", "request"), ev("2027-01-05 09:05", "appointment"),
+                                ev("2027-01-07 15:00", "end")])
+        self.assertFalse(any("15 minutes" in f["text"] and f["severity"].startswith("violation")
+                             for f in res["findings"]))
+
+    def test_17_other_state_beats_california_city(self):
+        self.assertEqual(check_company.tri_address("Glendale, AZ"), "no")
+        self.assertEqual(check_company.tri_address("Ontario, OR"), "no")
+        self.assertEqual(check_company.tri_address("Glendale"), "yes")
+        self.assertEqual(check_company.tri_address("Glendale, CA"), "yes")
+
+    def test_30_wait_past_midnight(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "log.csv")
+            with open(log, "w") as f:
+                f.write("date,time,event\n2027-01-05,23:50,request\n,00:20,connected\n")
+            events, problems = wait_log.read_log(log)
+            self.assertEqual(problems, [])
+            self.assertEqual(events[1]["time"], T("2027-01-06 00:20"))
+            res = wait_log.analyze(events)
+            self.assertTrue(any("22627(b)(1)" in f["cite"] for f in res["findings"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ license: MIT
 compatibility: Python 3.9+ standard library only. Works offline; no account, no upload.
 metadata:
   author: Lorch Labs LLC
-  version: "1.0.0"
+  version: "1.0.1"
 ---
 
 # Talk to a Human
@@ -33,7 +33,7 @@ hold the rules as checked against the chaptered text (`references/ab1609.md`, da
 
 ## Workflow
 
-Scripts are in `scripts/`. Every script takes `--help` and `--json`.
+Scripts are in `scripts/`. Every script takes `--help` and `--json`. On Windows, use `py` (or `python`) if `python3` isn't found.
 
 1. **Is the company covered?**
    `python3 scripts/check_company.py --company "Comcast" --address ca --paid yes --channel chat`
