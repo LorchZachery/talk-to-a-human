@@ -4,6 +4,8 @@ Talk to a Human is a free agent skill for Claude, ChatGPT, Codex and other AI ag
 
 **[Guide and FAQ on lorchlabs.com](https://lorchlabs.com/skills/talk-to-a-human)**
 
+> **Part of the [Business Compliance Kit](https://github.com/LorchZachery/business-compliance-kit).** This skill also ships in the free kit with seven other small-business compliance skills: 1099 contractor sorting, AI hiring notices, app store age laws, Android developer verification, app launch review, California SaaS sales tax and debt collector call rules. Install all eight with `npx skills add LorchZachery/business-compliance-kit`, or connect ChatGPT and other MCP clients to `https://compliance-mcp.lorchlabs.com/mcp`. [Kit guide on lorchlabs.com](https://lorchlabs.com/skills/business-compliance-kit).
+
 From **January 1, 2027**, California's AB 1609 (Business and Professions Code 22625-22629) requires businesses with more than $500 million in revenue to let California customers ask for a human agent on every customer service channel, and to make a good-faith effort to connect them **within 15 minutes** or give a **specific callback time within one business day**. The law is newer than most AI models, so this skill gives the assistant **the rules as checked against the chaptered bill text** and **tested Python scripts** that do the coverage check and the time math.
 
 > **Not legal advice.** The skill reads the words of the law as of the date in [ab1609.md](skills/talk-to-a-human/references/ab1609.md). Only public prosecutors can enforce AB 1609; it gives customers no right to sue. The skill can't place calls for you.
